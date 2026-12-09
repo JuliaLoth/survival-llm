@@ -1120,7 +1120,7 @@ async function openArticle(id, how = "This matched the search", opener = null) {
     ${doc.license ? `<div class="src-line license">License: ${linkify(doc.license)}</div>` : ""}</div>`;
   for (const part of doc.parts) {
     const cited = part.id === doc.focus;
-    html += `<section class="${cited ? "cited" : ""}">${cited ? `<div class="cited-label">${esc(how)}</div>` : ""}${md(part.text)}</section>`;
+    html += `<section class="${cited ? "cited" : ""}">${cited ? `<div class="cited-label">${esc(how)}</div>` : ""}${doc.code ? `<pre><code>${esc(part.text)}</code></pre>` : md(part.text)}</section>`;
   }
   els.readerBody.innerHTML = html;
   const target = els.readerBody.querySelector("section.cited");
@@ -1191,8 +1191,10 @@ $("close-models").onclick = () => els.dialog.close();
 // ---------- the person's own files ----------
 const FILE_TYPES = [".pdf", ".docx", ".odt", ".epub", ".html", ".htm", ".txt", ".md", ".markdown", ".csv",
                     ".py", ".js", ".mjs", ".ts", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".service",
-                    ".sh", ".ps1", ".bat", ".ino", ".c", ".h", ".cpp", ".sql", ".env"];  // keep in step with myfiles.KINDS
+                    ".sh", ".ps1", ".bat", ".ino", ".c", ".h", ".cpp", ".sql"];  // keep in step with myfiles.KINDS and the accept list in index.html
 const CANT_READ = "Survival LLM can't read this kind of file. It reads PDF, Word, EPUB, web pages, text files, source code and configuration files.";
+const NO_SECRETS = "Survival LLM leaves out .env files on purpose: they usually hold passwords and keys. Copy any notes you want it to read into a text file.";  // as in myfiles.NO_SECRETS
+const isSecret = (name) => /^\.env(\..*)?$|\.env$/i.test(name);  // .env, .env.local, prod.env, as in myfiles.refusal
 const filesDialog = $("files-dialog");
 let myFiles = null;        // last /api/myfiles
 let filesTimer = null, filesSig = "", filesChecks = 0, adding = 0;
@@ -1269,7 +1271,8 @@ async function addFiles(list, notes = []) {
   fileNotes.push(...notes);
   const taken = new Set((myFiles?.items || []).map((it) => it.name));
   for (const file of chosen) {
-    if (!readable(file.name)) fileNotes.push({ error: true, text: `${file.name}: ${CANT_READ}` });
+    if (isSecret(file.name)) fileNotes.push({ error: true, text: `${file.name}: ${NO_SECRETS}` });  // before readable: .env.json is both
+    else if (!readable(file.name)) fileNotes.push({ error: true, text: `${file.name}: ${CANT_READ}` });
     else if (taken.has(file.name)) fileAsks.push({ file, name: file.name });
     else await sendFile(file);
   }

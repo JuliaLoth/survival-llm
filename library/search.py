@@ -208,7 +208,7 @@ def query_words(query):
 
 
 def _snippet(text, words, width=360):
-    flat = " ".join(line.lstrip("#").strip() for line in text.splitlines() if line.strip())
+    flat = " ".join(re.sub(r"^#{1,6}\s+", "", line.strip()) for line in text.splitlines() if line.strip())
     low = flat.lower()
     hits = [low.find(w) for w in words if low.find(w) >= 0]
     start = max(0, min(hits) - 80) if hits else 0

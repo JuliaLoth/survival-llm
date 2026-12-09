@@ -168,7 +168,8 @@ body.onboarding #composer { display: none; }
 .answer ul, .answer ol { margin: 0 0 10px; padding-left: 24px; }
 .answer li { margin: 2px 0; }
 .answer code, .reader-body code { background: var(--user); padding: 1px 5px; border-radius: 5px; font-size: 14px; }
-.answer pre { background: var(--user); padding: 10px; border-radius: 8px; overflow-x: auto; }
+.answer pre, .reader-body pre { background: var(--user); padding: 10px; border-radius: 8px; overflow-x: auto; }
+.reader-body pre code { padding: 0; }
 .cursor::after { content: "▍"; color: var(--accent); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 .meta { color: var(--muted); font-size: 13px; margin-top: 6px; }

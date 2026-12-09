@@ -354,5 +354,12 @@ check("Your files: the new folder is read", wait_for(lambda: any(i.get("name") =
 with open(os.path.join(server.APP_DIR, "settings.json")) as f:
     check("Your files: remembered", json.load(f).get("files_dir") == other_files)
 
+# An upload's name is checked as given: safe_name drops the leading dot, and ".env.json" must not pass as "env.json".
+check("Your files: .env.json and .env.local.py uploads refused as secrets",
+      all(server.refused_upload(n) == server.myfiles.NO_SECRETS for n in (".env.json", ".env.local.py", "prod.env")),
+      [server.refused_upload(n) for n in (".env.json", ".env.local.py", "prod.env")])
+check("Your files: an ordinary upload is accepted", server.refused_upload("notes.txt") is None,
+      server.refused_upload("notes.txt"))
+
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'all setup checks passed'}")
 sys.exit(1 if FAILS else 0)

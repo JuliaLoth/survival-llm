@@ -15,7 +15,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
 
-from library.passages import split_passages
+from library.passages import split_passages, trim
 from library.search import Library, query_words
 
 KEY = "my-files"
@@ -27,9 +27,23 @@ KINDS = {".pdf": "PDF", ".docx": "Word", ".odt": "OpenDocument", ".epub": "EPUB"
 CODE = {".py": "Python", ".js": "JavaScript", ".mjs": "JavaScript", ".ts": "TypeScript", ".json": "JSON",
         ".yaml": "YAML", ".yml": "YAML", ".toml": "TOML", ".ini": "config", ".cfg": "config", ".conf": "config",
         ".service": "systemd unit", ".sh": "shell script", ".ps1": "PowerShell script", ".bat": "batch file",
-        ".ino": "Arduino sketch", ".c": "C", ".h": "C header", ".cpp": "C++", ".sql": "SQL", ".env": "config"}
+        ".ino": "Arduino sketch", ".c": "C", ".h": "C header", ".cpp": "C++", ".sql": "SQL"}
 KINDS.update(CODE)
-SKIP_DIRS = {"__pycache__", "node_modules"}  # build output and dependencies: never the person's own documents
+# Build output and dependencies: never the person's own documents.
+SKIP_DIRS = {"__pycache__", "node_modules", "bower_components", "site-packages"}
+# A folder holding one of these is a Python virtual environment (pyvenv.cfg), a conda environment (conda-meta) or a
+# tool's cache, such as a Rust "target" folder (CACHEDIR.TAG): all of it is left out. Names like "build" or "env"
+# alone are not skipped: they can be the person's own.
+SKIP_MARKERS = ("pyvenv.cfg", "conda-meta", "CACHEDIR.TAG")
+# .env files hold passwords and keys, so they are left out on purpose, with their own message.
+NO_SECRETS = ("Survival LLM leaves out .env files on purpose: they usually hold passwords and keys. Copy any notes you "
+              "want it to read into a text file.")
+UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+RICH = (".pdf", ".docx", ".odt", ".epub", ".html", ".htm")  # read by their own readers; the rest are plain text
+TEXT_BYTES = bytes(range(32, 256)) + b"\t\n\r\f\b\x0b\x1a\x1b"  # control characters text can hold
+# Raise this when a change to reading means files read before must be read again (2: code keeps its indentation,
+# binary files are refused, .env files are left out; plain-text kinds are read again).
+INDEX_VERSION = 2
 CANT_READ = ("Survival LLM can't read this kind of file. It reads PDF, Word, EPUB, web pages, text files, "
              "source code and configuration files.")
 MAX_TEXT = 50_000_000  # characters kept from one file (a 1,000-page book is about 3 million)
@@ -124,6 +138,7 @@ class Combined:
         part, pid = self._part(passage_id)
         doc = part.document(pid) if part and pid > 0 else None
         if doc and part is self.mine:
+            doc["code"] = is_code(doc["url"] or "")  # the reader shows it as code, not as Markdown
             doc["focus"] += ID_OFFSET
             for p in doc["parts"]:
                 p["id"] += ID_OFFSET
@@ -192,6 +207,9 @@ def sync(folder, db_path):
 def _on_disk(folder):
     found = {}
     for root, dirs, files in os.walk(folder):
+        if root != folder and any(m in files or m in dirs for m in SKIP_MARKERS):
+            dirs[:] = []
+            continue
         dirs[:] = [d for d in dirs if not d.startswith(".") and d not in SKIP_DIRS]
         for name in files:
             if IGNORED.search(name):
@@ -212,6 +230,11 @@ def _sync_once(folder, db_path):
     db = open_db(db_path)
     try:
         known = {r[0]: (r[1], r[2]) for r in db.execute("SELECT name, size, mtime FROM items")}
+        old = db.execute("PRAGMA user_version").fetchone()[0] < INDEX_VERSION
+        if old:  # read again what an older version read differently: plain text and code, kinds now left out
+            for name in list(known):
+                if refusal(name) or os.path.splitext(name)[1].lower() not in RICH:
+                    known[name] = None
         changed = False
         for name in known.keys() - found.keys():
             _drop(db, name)
@@ -228,6 +251,8 @@ def _sync_once(folder, db_path):
                     continue
             _index(db, folder, name, *found[name])
             changed = True
+        if old:  # a file skipped above as still being copied differs from its row, so the next sync reads it
+            db.execute(f"PRAGMA user_version={INDEX_VERSION}")
         if changed:
             db.execute("UPDATE sources SET docs=(SELECT COUNT(*) FROM items WHERE status='ready') WHERE key=?", (KEY,))
         return changed
@@ -281,7 +306,7 @@ def _write(db, name, title, text):
     source_id = db.execute("SELECT id FROM sources WHERE key=?", (KEY,)).fetchone()[0]
     out, passages = bytearray(), []
     out += f"# {title}\nSource: {LABEL} | {name}\n\n".encode()
-    for heading, chunk in split_passages(text):
+    for heading, chunk in split_passages(text, keep_indent=is_code(name)):
         b = chunk.encode("utf-8")
         passages.append((len(out), len(b), heading, chunk))
         out += b + b"\n\n"
@@ -304,14 +329,28 @@ def _write(db, name, title, text):
 
 # ---------- getting the text out ----------
 
+def is_code(name):
+    """True for source code and configuration files, which keep their line breaks and indentation."""
+    return os.path.splitext(name)[1].lower() in CODE
+
+
+def refusal(name):
+    """Why a file of this kind is not read, or None when it is."""
+    base = os.path.basename(name).lower()
+    if base == ".env" or base.startswith(".env.") or base.endswith(".env"):  # .env, .env.local, prod.env
+        return NO_SECRETS
+    return CANT_READ if os.path.splitext(base)[1] not in KINDS else None
+
+
 def extract(path):
     """(title, text) of a file, or Unreadable with a reason the person can act on."""
     ext = os.path.splitext(path)[1].lower()
-    if ext not in KINDS:
-        raise Unreadable(CANT_READ)
+    why = refusal(path)
+    if why:
+        raise Unreadable(why)
     title, text = {".pdf": _pdf, ".docx": _docx, ".odt": _odt, ".epub": _epub,
                    ".html": _html_file, ".htm": _html_file}.get(ext, _plain)(path)
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    text = trim(re.sub(r"\n{3,}", "\n\n", text), ext in CODE)  # code: the first line's indentation counts
     if not text:
         raise Unreadable("There's no text in this file.")
     if ext in CODE:
@@ -524,13 +563,20 @@ def _html(source):
 
 def _plain(path):
     with open(path, "rb") as f:
-        text = _decode(f.read())
+        head = f.read(8192)
+        # Videos, pictures and programs are full of control bytes; text has almost none (a stray one from a serial
+        # glitch is fine). A .ts file can be TypeScript or a video, so this check, not the file type, decides.
+        # UTF-16 text is mostly zero bytes, and starts with its byte order mark.
+        if len(head.translate(None, TEXT_BYTES)) > max(4, len(head) // 100) and head[:2] not in UTF16_BOMS:
+            raise Unreadable("This isn't a text file (it may be a video, a picture or a program), so Survival LLM "
+                             "can't read it.")
+        text = _decode(head + f.read())
     heading = re.search(r"^#\s+(.+)$", text, re.M) if path.lower().endswith((".md", ".markdown")) else None
     return (heading.group(1) if heading else ""), text.replace("\r\n", "\n")
 
 
 def _decode(data):
-    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+    if data[:2] in UTF16_BOMS:
         return data.decode("utf-16", "replace")
     try:
         return data.decode("utf-8-sig")
