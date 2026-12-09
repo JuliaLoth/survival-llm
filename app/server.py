@@ -268,6 +268,14 @@ def check_my_files():
     threading.Thread(target=sync_my_files, daemon=True).start()
 
 
+def refused_upload(given):
+    """Why an upload with this name is refused, or None. The name as given counts for the secrets check: safe_name
+    drops a leading dot, so ".env.json" would otherwise pass as "env.json"."""
+    if myfiles.refusal(given.replace("\\", "/")) == myfiles.NO_SECRETS:
+        return myfiles.NO_SECRETS
+    return myfiles.refusal(safe_name(given))
+
+
 def safe_name(name):
     """A file name that is safe to save on Mac and Windows: no folders, no reserved characters or names."""
     name = re.sub(r'[\x00-\x1f<>:"/\\|?*]', "_", name.replace("\\", "/").rsplit("/", 1)[-1]).strip(" .")
@@ -1900,13 +1908,15 @@ class Handler(BaseHTTPRequestHandler):
         neither, that case answers 409 so the app can ask which they want."""
         self.close_connection = True  # a refused upload leaves its body unread
         query = parse_qs(url.query)
-        name = safe_name(query.get("name", [""])[0])
+        given = query.get("name", [""])[0]
+        name = safe_name(given)
         old = my_file_path(query["replace"][0]) if query.get("replace") else None
         if query.get("replace") and not old:
             return self._send(404, {"error": "The file you're updating isn't in the folder any more. Add this one instead."})
         size = int(self.headers.get("Content-Length") or 0)
-        if myfiles.refusal(name):
-            return self._send(400, {"error": myfiles.refusal(name)})
+        why = refused_upload(given)
+        if why:
+            return self._send(400, {"error": why})
         if size > MAX_UPLOAD:
             return self._send(413, {"error": "This file is too big (over 4 GB)."})
         if size + 1e9 > disk_free_bytes(MY_DIR):

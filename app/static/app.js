@@ -1271,7 +1271,8 @@ async function addFiles(list, notes = []) {
   fileNotes.push(...notes);
   const taken = new Set((myFiles?.items || []).map((it) => it.name));
   for (const file of chosen) {
-    if (!readable(file.name)) fileNotes.push({ error: true, text: `${file.name}: ${isSecret(file.name) ? NO_SECRETS : CANT_READ}` });
+    if (isSecret(file.name)) fileNotes.push({ error: true, text: `${file.name}: ${NO_SECRETS}` });  // before readable: .env.json is both
+    else if (!readable(file.name)) fileNotes.push({ error: true, text: `${file.name}: ${CANT_READ}` });
     else if (taken.has(file.name)) fileAsks.push({ file, name: file.name });
     else await sendFile(file);
   }

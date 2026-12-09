@@ -27,7 +27,8 @@ def split_passages(text, target=1500, hard=3000, keep_indent=False):
             continue
         pieces, start = [], 0
         while len(para) - start > hard:  # prose is cut after a sentence; code at a line break, so no line is split
-            cut = para.rfind("\n" if keep_indent else ". ", start + target // 2, start + hard)
+            # Code takes any line break, however early: a short piece beats a split line.
+            cut = para.rfind("\n" if keep_indent else ". ", start if keep_indent else start + target // 2, start + hard)
             cut = cut + (not keep_indent) if cut > start else start + hard
             pieces.append(trim(para[start:cut], keep_indent))
             start = cut

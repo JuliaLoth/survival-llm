@@ -111,6 +111,11 @@ check("each piece of long code starts on a whole, indented line",
       all(p.startswith(("{", "  \"", "    \"", "  }")) for p in pieces), [p[:20] for p in pieces])
 check("no line of long code is cut in two", set("\n".join(pieces).split("\n")) == set(long_json.split("\n")))
 
+# A long line of code after a short one is not cut in two: the only line break is early, and the cut takes it.
+early = "x = 1  # " + "a" * 90 + "\n" + "DATA = '" + "b" * 2940 + "'"
+pieces = [p for _, p in split_passages(early, keep_indent=True)]
+check("a long line after an early line break stays whole", early.split("\n")[1] in pieces, [len(p) for p in pieces])
+
 # A # line in code is a comment, not a heading: it is not lifted into the passage heading.
 script = "#!/bin/bash\n" + "echo hi\n" * 1000
 heads = split_passages(script, keep_indent=True)
@@ -182,8 +187,8 @@ check("a folder holding pyvenv.cfg is left out whole", not any(n.startswith("boa
 
 # .env, .env.local and prod.env all get the secrets message.
 check("refusal: .env names get the secrets message",
-      all(myfiles.refusal(n) == myfiles.NO_SECRETS for n in (".env", ".env.local", "prod.env")),
-      [myfiles.refusal(n) for n in (".env", ".env.local", "prod.env")])
+      all(myfiles.refusal(n) == myfiles.NO_SECRETS for n in (".env", ".env.local", "prod.env", ".env.json", ".env.local.py")),
+      [myfiles.refusal(n) for n in (".env", ".env.local", "prod.env", ".env.json", ".env.local.py")])
 
 # Search snippets drop # only where a space follows, as in a Markdown heading: a shebang keeps it.
 from library.search import _snippet  # noqa: E402
