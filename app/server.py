@@ -1905,8 +1905,8 @@ class Handler(BaseHTTPRequestHandler):
         if query.get("replace") and not old:
             return self._send(404, {"error": "The file you're updating isn't in the folder any more. Add this one instead."})
         size = int(self.headers.get("Content-Length") or 0)
-        if os.path.splitext(name)[1].lower() not in myfiles.KINDS:
-            return self._send(400, {"error": myfiles.CANT_READ})
+        if myfiles.refusal(name):
+            return self._send(400, {"error": myfiles.refusal(name)})
         if size > MAX_UPLOAD:
             return self._send(413, {"error": "This file is too big (over 4 GB)."})
         if size + 1e9 > disk_free_bytes(MY_DIR):
